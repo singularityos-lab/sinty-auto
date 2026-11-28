@@ -1,0 +1,74 @@
+package main
+
+import (
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"os"
+
+	"github.com/singularityos-lab/sinty-auto/internal/aap"
+	"github.com/singularityos-lab/sinty-auto/internal/headunit"
+	"github.com/singularityos-lab/sinty-auto/internal/identity"
+)
+
+func main() {
+	addr := flag.String("connect", "127.0.0.1:5277", "phone address")
+	usb := flag.String("usb", "", "phone accessory bulk endpoints as in:out device paths")
+	size := flag.String("size", "1280x720", "display size")
+	out := flag.String("out", "hu-out", "directory for received video, audio and cluster data")
+	state := flag.String("state", "hu-state", "directory for the head unit identity")
+	script := flag.String("script", "", "command file, - for standard input")
+	trace := flag.Bool("trace", false, "log every protocol message")
+	flag.Parse()
+	var w, h int
+	if _, err := fmt.Sscanf(*size, "%dx%d", &w, &h); err != nil {
+		log.Fatalf("bad size %q", *size)
+	}
+	cert, err := identity.Load(*state, "Sinty Test Head Unit")
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg := headunit.Config{Width: w, Height: h, Out: *out, Certificate: cert, Logf: log.Printf}
+	switch *script {
+	case "":
+	case "-":
+		cfg.Commands = os.Stdin
+	default:
+		f, err := os.Open(*script)
+		if err != nil {
+			log.Fatal(err)
+		}
+		cfg.Commands = f
+	}
+	var tr func(string, aap.Message)
+	if *trace {
+		tr = func(dir string, m aap.Message) {
+			b := m.Body
+			if len(b) > 32 {
+				b = b[:32]
+			}
+			log.Printf("%s %v %s", dir, m, hex.EncodeToString(b))
+		}
+	}
+	var conn interface {
+		Read([]byte) (int, error)
+		Write([]byte) (int, error)
+	}
+	if *usb != "" {
+		c, err := openUSB(*usb)
+		if err != nil {
+			log.Fatal(err)
+		}
+		conn = c
+	} else {
+		c, err := net.Dial("tcp", *addr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		conn = c
+	}
+	err = headunit.Run(conn, cfg, tr)
+	log.Printf("session ended: %v", err)
+}

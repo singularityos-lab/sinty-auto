@@ -1,0 +1,69 @@
+package main
+
+import (
+	"encoding/hex"
+	"errors"
+	"flag"
+	"log"
+	"net"
+
+	"github.com/singularityos-lab/sinty-auto/internal/aap"
+	"github.com/singularityos-lab/sinty-auto/internal/identity"
+	"github.com/singularityos-lab/sinty-auto/internal/phone"
+)
+
+func main() {
+	listen := flag.String("listen", "", "TCP address to wait for a head unit on")
+	state := flag.String("state", "/var/lib/sinty-auto", "directory for the phone identity")
+	trace := flag.Bool("trace", false, "log every protocol message")
+	flag.Parse()
+	cert, err := identity.Load(*state, "Sinty")
+	if err != nil {
+		log.Fatal(err)
+	}
+	var tr func(string, aap.Message)
+	if *trace {
+		tr = func(dir string, m aap.Message) {
+			b := m.Body
+			if len(b) > 32 {
+				b = b[:32]
+			}
+			log.Printf("%s %v %s", dir, m, hex.EncodeToString(b))
+		}
+	}
+	svc := newServices()
+	cfg := phone.Config{
+		Name:        "Sinty",
+		Certificate: cert,
+		Video:       svc.video,
+		Audio:       svc.audio,
+		Input:       svc.input,
+		Mic:         svc.mic,
+		Sensors:     svc.sensors,
+		Feeds:       svc.feeds(),
+		Events:      svc,
+		Logf:        log.Printf,
+	}
+	if *listen == "" {
+		log.Fatal("no transport: pass -listen")
+	}
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("waiting for a head unit on %s", ln.Addr())
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		err = phone.Run(c, cfg, tr)
+		var auth phone.AuthError
+		if errors.As(err, &auth) {
+			log.Printf("head unit refused the phone certificate: %v", err)
+		} else {
+			log.Printf("session ended: %v", err)
+		}
+		c.Close()
+	}
+}

@@ -105,6 +105,15 @@ func (d *Device) Run() error {
 	}
 }
 
+func (d *Device) Shutdown() {
+	d.mode = false
+	d.stop()
+	if d.ep0 != nil {
+		d.ep0.Close()
+	}
+	d.Gadget.Remove()
+}
+
 func (d *Device) event(ev []byte) error {
 	switch ev[8] {
 	case evSetup:

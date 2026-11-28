@@ -5,7 +5,9 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aoa"
 )
@@ -33,6 +35,13 @@ func main() {
 	g := aoa.NewGadget()
 	g.Serial = serial()
 	d := &aoa.Device{Gadget: g, Logf: log.Printf, Stream: b.Serve}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sig
+		d.Shutdown()
+		os.Exit(0)
+	}()
 	if err := d.Run(); err != nil {
 		log.Print(err)
 		if errors.Is(err, aoa.ErrNoPort) {

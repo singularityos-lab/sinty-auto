@@ -117,14 +117,57 @@ func (d *Device) Close() error { return d.f.Close() }
 
 type Link struct {
 	d   *Device
+	in  uint8
+	out uint8
 	buf []byte
 	pos int
 	end int
 }
 
+type accessory struct {
+	iface   uint8
+	in, out uint8
+}
+
+func (d *Device) accessory() (accessory, error) {
+	raw, err := os.ReadFile(d.Path)
+	if err != nil {
+		return accessory{}, err
+	}
+	var a accessory
+	found, inside := false, false
+	for i := 0; i+2 <= len(raw); {
+		n, kind := int(raw[i]), raw[i+1]
+		if n < 2 || i+n > len(raw) {
+			break
+		}
+		switch {
+		case kind == 4 && n >= 9:
+			inside = !found && raw[i+5] == 0xff && raw[i+6] == 0xff && raw[i+3] == 0
+			if inside {
+				a.iface = raw[i+2]
+			}
+		case kind == 5 && n >= 7 && inside && raw[i+3]&3 == 2:
+			if raw[i+2]&0x80 != 0 {
+				a.in = raw[i+2]
+			} else {
+				a.out = raw[i+2]
+			}
+			if a.in != 0 && a.out != 0 {
+				found, inside = true, false
+			}
+		}
+		i += n
+	}
+	if !found {
+		return accessory{}, errors.New("no accessory interface with bulk endpoints")
+	}
+	return a, nil
+}
+
 func (l *Link) Read(p []byte) (int, error) {
 	if l.pos == l.end {
-		n, err := l.d.bulk(0x81, l.buf)
+		n, err := l.d.bulk(l.in, l.buf)
 		if err != nil {
 			return 0, err
 		}
@@ -145,7 +188,7 @@ func (l *Link) Write(p []byte) (int, error) {
 		if len(chunk) > 16384 {
 			chunk = chunk[:16384]
 		}
-		n, err := l.d.bulk(0x02, chunk)
+		n, err := l.d.bulk(l.out, chunk)
 		if err != nil {
 			return total, err
 		}
@@ -170,13 +213,18 @@ func Connect(id Strings, logf func(string, ...any), timeout time.Duration) (*Lin
 				if err != nil {
 					continue
 				}
-				iface := uint32(0)
+				a, err := d.accessory()
+				if err != nil {
+					d.Close()
+					return nil, err
+				}
+				iface := uint32(a.iface)
 				if _, err := d.ioctl(ioctlClaim, unsafe.Pointer(&iface)); err != nil {
 					d.Close()
 					return nil, fmt.Errorf("claim accessory interface: %w", err)
 				}
-				logf("phone in accessory mode at %s (%04x:%04x)", d.Path, i.vendor, i.product)
-				return &Link{d: d, buf: make([]byte, 16384)}, nil
+				logf("phone in accessory mode at %s (%04x:%04x), interface %d, endpoints %#02x %#02x", d.Path, i.vendor, i.product, a.iface, a.in, a.out)
+				return &Link{d: d, in: a.in, out: a.out, buf: make([]byte, 16384)}, nil
 			}
 			key := fmt.Sprintf("%d-%d", i.bus, i.dev)
 			if switched[key] {

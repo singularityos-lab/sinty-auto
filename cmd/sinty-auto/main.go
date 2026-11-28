@@ -6,6 +6,7 @@ import (
 	"flag"
 	"log"
 	"net"
+	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/identity"
@@ -14,6 +15,7 @@ import (
 
 func main() {
 	listen := flag.String("listen", "", "TCP address to wait for a head unit on")
+	usb := flag.String("usb", "", "socket of the USB accessory link")
 	state := flag.String("state", "/var/lib/sinty-auto", "directory for the phone identity")
 	trace := flag.Bool("trace", false, "log every protocol message")
 	castBin := flag.String("cast", "sinty-cast", "output capture encoder")
@@ -46,8 +48,31 @@ func main() {
 		Events:      svc,
 		Logf:        log.Printf,
 	}
+	serve := func(c net.Conn) {
+		err := phone.Run(c, cfg, tr)
+		var auth phone.AuthError
+		if errors.As(err, &auth) {
+			log.Printf("head unit refused the phone certificate: %v", err)
+		} else {
+			log.Printf("session ended: %v", err)
+		}
+		c.Close()
+	}
+	if *usb != "" {
+		go func() {
+			for {
+				c, err := net.Dial("unix", *usb)
+				if err != nil {
+					time.Sleep(2 * time.Second)
+					continue
+				}
+				log.Printf("waiting for a head unit on USB")
+				serve(c)
+			}
+		}()
+	}
 	if *listen == "" {
-		log.Fatal("no transport: pass -listen")
+		select {}
 	}
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -59,13 +84,6 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		err = phone.Run(c, cfg, tr)
-		var auth phone.AuthError
-		if errors.As(err, &auth) {
-			log.Printf("head unit refused the phone certificate: %v", err)
-		} else {
-			log.Printf("session ended: %v", err)
-		}
-		c.Close()
+		serve(c)
 	}
 }

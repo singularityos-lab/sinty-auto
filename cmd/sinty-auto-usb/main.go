@@ -1,0 +1,38 @@
+package main
+
+import (
+	"flag"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/singularityos-lab/sinty-auto/internal/aoa"
+)
+
+func serial() string {
+	b, err := os.ReadFile("/etc/machine-id")
+	if err != nil {
+		return "sinty"
+	}
+	s := strings.TrimSpace(string(b))
+	if len(s) > 16 {
+		s = s[:16]
+	}
+	return s
+}
+
+func main() {
+	socket := flag.String("socket", "/run/sinty-auto/usb.sock", "socket the car session connects to")
+	compositor := flag.String("compositor", "labwc", "process whose owner may take the link")
+	flag.Parse()
+	b := &aoa.Bridge{Path: *socket, Compositor: *compositor, Logf: log.Printf}
+	if err := b.Listen(); err != nil {
+		log.Fatal(err)
+	}
+	g := aoa.NewGadget()
+	g.Serial = serial()
+	d := &aoa.Device{Gadget: g, Logf: log.Printf, Stream: b.Serve}
+	if err := d.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

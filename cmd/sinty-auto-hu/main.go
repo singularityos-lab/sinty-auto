@@ -7,15 +7,17 @@ import (
 	"log"
 	"net"
 	"os"
+	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/headunit"
 	"github.com/singularityos-lab/sinty-auto/internal/identity"
+	"github.com/singularityos-lab/sinty-auto/internal/usbhost"
 )
 
 func main() {
 	addr := flag.String("connect", "127.0.0.1:5277", "phone address")
-	usb := flag.String("usb", "", "phone accessory bulk endpoints as in:out device paths")
+	usb := flag.Bool("usb", false, "find the phone on USB and switch it to accessory mode")
 	size := flag.String("size", "1280x720", "display size")
 	out := flag.String("out", "hu-out", "directory for received video, audio and cluster data")
 	state := flag.String("state", "hu-state", "directory for the head unit identity")
@@ -56,8 +58,8 @@ func main() {
 		Read([]byte) (int, error)
 		Write([]byte) (int, error)
 	}
-	if *usb != "" {
-		c, err := openUSB(*usb)
+	if *usb {
+		c, err := usbhost.Connect(usbhost.Strings{Manufacturer: "Android", Model: "Android Auto", Description: "Android Auto", Version: "2.0.1", URI: "https://sinty.dev", Serial: "HU-SINTY-TEST"}, log.Printf, 30*time.Second)
 		if err != nil {
 			log.Fatal(err)
 		}

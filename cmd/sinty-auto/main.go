@@ -16,6 +16,8 @@ func main() {
 	listen := flag.String("listen", "", "TCP address to wait for a head unit on")
 	state := flag.String("state", "/var/lib/sinty-auto", "directory for the phone identity")
 	trace := flag.Bool("trace", false, "log every protocol message")
+	castBin := flag.String("cast", "sinty-cast", "output capture encoder")
+	audioBin := flag.String("audio", "sinty-cast-audio", "audio endpoint for the car")
 	flag.Parse()
 	cert, err := identity.Load(*state, "Sinty")
 	if err != nil {
@@ -31,7 +33,7 @@ func main() {
 			log.Printf("%s %v %s", dir, m, hex.EncodeToString(b))
 		}
 	}
-	svc := newServices()
+	svc := newServices(*castBin, *audioBin)
 	cfg := phone.Config{
 		Name:        "Sinty",
 		Certificate: cert,

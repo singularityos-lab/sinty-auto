@@ -46,8 +46,8 @@ type InputSink interface {
 }
 
 type MicSink interface {
+	MicrophoneReady(format AudioFormat, open func(bool) error)
 	Microphone(format AudioFormat, pcm []byte)
-	MicrophoneClosed()
 }
 
 type SensorSink interface {

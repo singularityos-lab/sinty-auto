@@ -385,6 +385,9 @@ func (s *Session) opened(svc *service) error {
 		go s.feedCalls(svc)
 	case kindMic:
 		s.logf("microphone channel %d ready, %d Hz", svc.id, svc.audio.Rate)
+		if s.cfg.Mic != nil {
+			s.cfg.Mic.MicrophoneReady(svc.audio, s.OpenMicrophone)
+		}
 	}
 	return nil
 }
@@ -590,9 +593,7 @@ func (s *Session) OpenMicrophone(open bool) error {
 	if svc == nil {
 		return errors.New("the head unit has no microphone")
 	}
-	if !open && s.cfg.Mic != nil {
-		s.cfg.Mic.MicrophoneClosed()
-	}
+	s.logf("microphone %s", map[bool]string{true: "opened", false: "closed"}[open])
 	return s.send(svc.id, aap.MicRequest, new(pb.Writer).Bool(1, open).Bool(2, false).Bool(3, true).Int(4, 1).Bytes())
 }
 

@@ -392,7 +392,7 @@ func (u *Unit) sendSensor(kind int, arg string) error {
 		}
 		w.Message(13, new(pb.Writer).Int(1, st))
 	case aap.SensorLocation:
-		w.Message(1, new(pb.Writer).Int(1, time.Now().Unix()).Int(2, int64(int32(45464211))).Int(3, int64(int32(91906010))).Int(4, 5000))
+		w.Message(1, new(pb.Writer).Int(1, time.Now().Unix()).Int(2, int64(int32(454642110))).Int(3, int64(int32(91906010))).Int(4, 5000))
 	case aap.SensorSpeed:
 		v := int64(0)
 		if arg != "" {

@@ -37,6 +37,8 @@ func NewGadget() *Gadget {
 	}
 }
 
+var ErrNoPort = errors.New("no free USB device port")
+
 func (g *Gadget) dir(parts ...string) string {
 	return filepath.Join(append([]string{g.Root, g.Name}, parts...)...)
 }
@@ -48,7 +50,7 @@ func write(path, value string) error {
 func (g *Gadget) freePort() (string, error) {
 	entries, err := os.ReadDir(g.UDCDir)
 	if err != nil || len(entries) == 0 {
-		return "", errors.New("this computer has no USB port that can act as a device")
+		return "", fmt.Errorf("%w: this computer has no USB port that can act as a device", ErrNoPort)
 	}
 	busy := map[string]bool{}
 	gadgets, _ := os.ReadDir(g.Root)
@@ -65,7 +67,7 @@ func (g *Gadget) freePort() (string, error) {
 			return e.Name(), nil
 		}
 	}
-	return "", fmt.Errorf("the USB port %s is used by another gadget", entries[0].Name())
+	return "", fmt.Errorf("%w: %s is used by another gadget", ErrNoPort, entries[0].Name())
 }
 
 func (g *Gadget) Create() error {

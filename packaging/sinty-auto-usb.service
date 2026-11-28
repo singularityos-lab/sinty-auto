@@ -7,6 +7,7 @@ After=sys-kernel-config.mount
 ExecStart=/usr/libexec/sinty-auto-usb
 Restart=on-failure
 RestartSec=2
+RestartPreventExitStatus=3
 
 [Install]
 WantedBy=graphical.target

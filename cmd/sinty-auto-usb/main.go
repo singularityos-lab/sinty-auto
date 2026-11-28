@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -33,6 +34,10 @@ func main() {
 	g.Serial = serial()
 	d := &aoa.Device{Gadget: g, Logf: log.Printf, Stream: b.Serve}
 	if err := d.Run(); err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		if errors.Is(err, aoa.ErrNoPort) {
+			os.Exit(3)
+		}
+		os.Exit(1)
 	}
 }

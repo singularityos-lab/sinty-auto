@@ -203,7 +203,3 @@ func Dial(local, addr string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(fd), addr), nil
 }
-
-func retryLater(err error) bool {
-	return errors.Is(err, unix.EHOSTDOWN) || errors.Is(err, unix.ETIMEDOUT) || errors.Is(err, unix.ECONNREFUSED)
-}

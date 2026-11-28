@@ -41,7 +41,7 @@ func Bootstrap(rfcomm io.ReadWriter, wifi *Wifi, logf func(string, ...any)) (net
 				return nil, fmt.Errorf("head unit network uses unsupported security %d", sec)
 			}
 			logf("joining the head unit network %q", network.SSID)
-			ip, err := wifi.Join(network, 30*time.Second)
+			ip, err := wifi.Join(network, 15*time.Second)
 			if err != nil {
 				Write(rfcomm, MsgConnectStatus, new(pb.Writer).Int(1, -1).Bytes())
 				return nil, err
@@ -56,6 +56,7 @@ func Bootstrap(rfcomm io.ReadWriter, wifi *Wifi, logf func(string, ...any)) (net
 			for i := 0; i < 20; i++ {
 				c, err = net.DialTimeout("tcp", net.JoinHostPort(hostIP, strconv.Itoa(port)), 3*time.Second)
 				if err == nil {
+					Tune(c)
 					return c, nil
 				}
 				time.Sleep(500 * time.Millisecond)
@@ -79,44 +80,58 @@ func Serve(adapter string, session Session) {
 		return
 	}
 	log.Printf("wireless: waiting for paired head units")
-	failed := map[string]time.Time{}
+	type retry struct {
+		at   time.Time
+		wait time.Duration
+	}
+	backoff := map[string]retry{}
+	fail := func(addr string) {
+		r := backoff[addr]
+		r.wait = min(max(r.wait*2, 5*time.Second), time.Minute)
+		r.at = time.Now().Add(r.wait)
+		backoff[addr] = r
+	}
 	changes := bt.Changes()
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
 	for {
+		next := time.Minute
 		for _, hu := range bt.HeadUnits() {
-			if t, ok := failed[hu.Address]; ok && time.Since(t) < time.Minute {
+			if r, ok := backoff[hu.Address]; ok && time.Now().Before(r.at) {
+				next = min(next, time.Until(r.at))
 				continue
 			}
 			log.Printf("wireless: looking for Android Auto on %s (%s)", hu.Name, hu.Address)
 			link, err := Dial(hu.Local, hu.Address)
 			if err != nil {
-				if !retryLater(err) {
-					failed[hu.Address] = time.Now()
-				}
 				log.Printf("wireless: %s: %v", hu.Address, err)
+				fail(hu.Address)
+				next = min(next, backoff[hu.Address].wait)
 				continue
 			}
 			log.Printf("wireless: head unit %s (%s) connected over Bluetooth", hu.Name, hu.Address)
 			conn, err := Bootstrap(link, wifi, log.Printf)
 			if err != nil {
 				log.Printf("wireless: %v", err)
-				failed[hu.Address] = time.Now()
+				fail(hu.Address)
 			} else {
+				delete(backoff, hu.Address)
 				session(conn)
 				conn.Close()
 				log.Printf("wireless: session with %s ended", hu.Address)
+				backoff[hu.Address] = retry{at: time.Now().Add(2 * time.Second), wait: 2 * time.Second}
 			}
+			next = min(next, backoff[hu.Address].wait)
 			link.Close()
 			wifi.Leave()
 		}
+		timer := time.NewTimer(next)
 		select {
 		case <-changes:
 			time.Sleep(500 * time.Millisecond)
 			for len(changes) > 0 {
 				<-changes
 			}
-		case <-tick.C:
+		case <-timer.C:
 		}
+		timer.Stop()
 	}
 }

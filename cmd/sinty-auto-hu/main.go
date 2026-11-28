@@ -31,6 +31,7 @@ func main() {
 	flag.StringVar(&wc.ssid, "ssid", "SintyCar", "access point name")
 	flag.StringVar(&wc.psk, "psk", "", "access point passphrase")
 	flag.StringVar(&wc.iface, "ap-iface", "wlan1", "access point interface")
+	sessions := flag.Int("sessions", 1, "wireless sessions to serve before leaving")
 	trace := flag.Bool("trace", false, "log every protocol message")
 	flag.Parse()
 	var w, h int
@@ -68,11 +69,27 @@ func main() {
 		Write([]byte) (int, error)
 	}
 	if *wl {
-		c, err := dialWireless(wc)
+		w, err := dialWireless(wc)
 		if err != nil {
 			log.Fatal(err)
 		}
-		conn = c
+		for i := 0; i < *sessions; i++ {
+			c, err := w.next()
+			if err != nil {
+				log.Fatal(err)
+			}
+			if *script != "" && *script != "-" {
+				f, err := os.Open(*script)
+				if err != nil {
+					log.Fatal(err)
+				}
+				cfg.Commands = f
+			}
+			err = headunit.Run(c, cfg, tr)
+			c.Close()
+			log.Printf("session %d ended: %v", i+1, err)
+		}
+		return
 	} else if *usb {
 		c, err := usbhost.Connect(usbhost.Strings{Manufacturer: "Android", Model: "Android Auto", Description: "Android Auto", Version: "2.0.1", URI: "https://sinty.dev", Serial: "HU-SINTY-TEST"}, log.Printf, 30*time.Second)
 		if err != nil {

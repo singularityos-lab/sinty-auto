@@ -58,7 +58,14 @@ func ready(bus *dbus.Conn, name string) {
 	}
 }
 
-func dialWireless(c wirelessConfig) (net.Conn, error) {
+type wirelessUnit struct {
+	cfg   wirelessConfig
+	bus   *dbus.Conn
+	links chan *os.File
+	ln    net.Listener
+}
+
+func dialWireless(c wirelessConfig) (*wirelessUnit, error) {
 	bus, err := dbus.ConnectSystemBus()
 	if err != nil {
 		return nil, err
@@ -107,10 +114,32 @@ func dialWireless(c wirelessConfig) (net.Conn, error) {
 		log.Printf("pair: %v", err)
 	}
 	bus.Object("org.bluez", dev).SetProperty("org.bluez.Device1.Trusted", dbus.MakeVariant(true))
+	return &wirelessUnit{cfg: c, bus: bus, links: sp.links, ln: ln}, nil
+}
+
+func (w *wirelessUnit) next() (net.Conn, error) {
+	deadline := time.Now().Add(120 * time.Second)
+	for time.Now().Before(deadline) {
+		conn, err := w.attempt(time.Until(deadline))
+		if err == nil {
+			return conn, nil
+		}
+		log.Printf("attempt failed: %v", err)
+	}
+	return nil, fmt.Errorf("phone never reached us")
+}
+
+type accepted struct {
+	conn net.Conn
+	err  error
+}
+
+func (w *wirelessUnit) attempt(wait time.Duration) (net.Conn, error) {
+	c := w.cfg
 	var link *os.File
 	select {
-	case link = <-sp.links:
-	case <-time.After(60 * time.Second):
+	case link = <-w.links:
+	case <-time.After(wait):
 		return nil, fmt.Errorf("phone never opened the wireless channel")
 	}
 	bssid := ""
@@ -119,7 +148,9 @@ func dialWireless(c wirelessConfig) (net.Conn, error) {
 	}
 	wireless.Write(link, wireless.MsgStartRequest, new(pb.Writer).String(1, c.ip).Int(2, int64(c.port)).Bytes())
 	log.Printf("sent start request %s:%d", c.ip, c.port)
+	closed := make(chan struct{})
 	go func() {
+		defer close(closed)
 		for {
 			m, err := wireless.Read(link)
 			if err != nil {
@@ -139,13 +170,29 @@ func dialWireless(c wirelessConfig) (net.Conn, error) {
 			}
 		}
 	}()
-	ln.(*net.TCPListener).SetDeadline(time.Now().Add(60 * time.Second))
-	conn, err := ln.Accept()
-	if err != nil {
-		return nil, err
+	got := make(chan accepted, 1)
+	w.ln.(*net.TCPListener).SetDeadline(time.Now().Add(60 * time.Second))
+	go func() {
+		conn, err := w.ln.Accept()
+		got <- accepted{conn, err}
+	}()
+	select {
+	case a := <-got:
+		if a.err != nil {
+			link.Close()
+			return nil, a.err
+		}
+		wireless.Tune(a.conn)
+		log.Printf("phone reached us over Wi-Fi from %s", a.conn.RemoteAddr())
+		return a.conn, nil
+	case <-closed:
+		w.ln.(*net.TCPListener).SetDeadline(time.Now())
+		if a := <-got; a.err == nil {
+			a.conn.Close()
+		}
+		link.Close()
+		return nil, fmt.Errorf("phone closed the wireless channel before reaching us")
 	}
-	log.Printf("phone reached us over Wi-Fi from %s", conn.RemoteAddr())
-	return conn, nil
 }
 
 func replaceColons(s string) string {

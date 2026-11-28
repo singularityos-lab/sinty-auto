@@ -27,8 +27,9 @@ type Network struct {
 }
 
 type Wifi struct {
-	conn   *dbus.Conn
-	active dbus.ObjectPath
+	conn    *dbus.Conn
+	active  dbus.ObjectPath
+	profile dbus.ObjectPath
 }
 
 func NewWifi() (*Wifi, error) {
@@ -83,6 +84,7 @@ func (w *Wifi) Join(n Network, timeout time.Duration) (net.IP, error) {
 		return nil, fmt.Errorf("join %s: %w", n.SSID, err)
 	}
 	w.active = active
+	w.profile = profile
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		v, err := w.conn.Object(nmName, active).GetProperty(activeIface + ".State")
@@ -92,11 +94,13 @@ func (w *Wifi) Join(n Network, timeout time.Duration) (net.IP, error) {
 				return w.address(dev), nil
 			}
 			if st == deactivated {
+				w.Leave()
 				return nil, fmt.Errorf("join %s: connection failed", n.SSID)
 			}
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+	w.Leave()
 	return nil, fmt.Errorf("join %s: timed out", n.SSID)
 }
 
@@ -123,5 +127,9 @@ func (w *Wifi) Leave() {
 	if w.active != "" {
 		w.conn.Object(nmName, nmPath).Call(nmIface+".DeactivateConnection", 0, w.active)
 		w.active = ""
+	}
+	if w.profile != "" {
+		w.conn.Object(nmName, w.profile).Call("org.freedesktop.NetworkManager.Settings.Connection.Delete", 0)
+		w.profile = ""
 	}
 }

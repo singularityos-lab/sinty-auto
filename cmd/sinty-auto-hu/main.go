@@ -13,6 +13,7 @@ import (
 	"github.com/singularityos-lab/sinty-auto/internal/headunit"
 	"github.com/singularityos-lab/sinty-auto/internal/identity"
 	"github.com/singularityos-lab/sinty-auto/internal/usbhost"
+	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
 
 func main() {
@@ -22,6 +23,14 @@ func main() {
 	out := flag.String("out", "hu-out", "directory for received video, audio and cluster data")
 	state := flag.String("state", "hu-state", "directory for the head unit identity")
 	script := flag.String("script", "", "command file, - for standard input")
+	wl := flag.Bool("wireless", false, "reach the phone over Bluetooth and our access point")
+	wc := wirelessConfig{port: wireless.DefaultPort}
+	flag.StringVar(&wc.adapter, "adapter", "hci1", "Bluetooth adapter of the head unit")
+	flag.StringVar(&wc.phoneAdapter, "phone-adapter", "hci0", "Bluetooth adapter of the phone to pair with")
+	flag.StringVar(&wc.ip, "ap-ip", "192.168.50.1", "address of the head unit on its access point")
+	flag.StringVar(&wc.ssid, "ssid", "SintyCar", "access point name")
+	flag.StringVar(&wc.psk, "psk", "", "access point passphrase")
+	flag.StringVar(&wc.iface, "ap-iface", "wlan1", "access point interface")
 	trace := flag.Bool("trace", false, "log every protocol message")
 	flag.Parse()
 	var w, h int
@@ -58,7 +67,13 @@ func main() {
 		Read([]byte) (int, error)
 		Write([]byte) (int, error)
 	}
-	if *usb {
+	if *wl {
+		c, err := dialWireless(wc)
+		if err != nil {
+			log.Fatal(err)
+		}
+		conn = c
+	} else if *usb {
 		c, err := usbhost.Connect(usbhost.Strings{Manufacturer: "Android", Model: "Android Auto", Description: "Android Auto", Version: "2.0.1", URI: "https://sinty.dev", Serial: "HU-SINTY-TEST"}, log.Printf, 30*time.Second)
 		if err != nil {
 			log.Fatal(err)

@@ -11,11 +11,14 @@ import (
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/identity"
 	"github.com/singularityos-lab/sinty-auto/internal/phone"
+	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
 
 func main() {
 	listen := flag.String("listen", "", "TCP address to wait for a head unit on")
 	usb := flag.String("usb", "", "socket of the USB accessory link")
+	wl := flag.Bool("wireless", false, "reach head units over Bluetooth and Wi-Fi")
+	btAdapter := flag.String("bt-adapter", "", "Bluetooth adapter for head units, all when empty")
 	state := flag.String("state", "/var/lib/sinty-auto", "directory for the phone identity")
 	trace := flag.Bool("trace", false, "log every protocol message")
 	castBin := flag.String("cast", "sinty-cast", "output capture encoder")
@@ -70,6 +73,9 @@ func main() {
 				serve(c)
 			}
 		}()
+	}
+	if *wl {
+		go wireless.Serve(*btAdapter, func(c net.Conn) { serve(c) })
 	}
 	if *listen == "" {
 		select {}

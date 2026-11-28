@@ -1,0 +1,12 @@
+[Unit]
+Description=Android Auto over USB accessory mode
+ConditionPathExistsGlob=/sys/class/udc/*
+After=sys-kernel-config.mount
+
+[Service]
+ExecStart=/usr/libexec/sinty-auto-usb
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

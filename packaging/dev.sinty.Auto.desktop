@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Android Auto
+Exec=/usr/libexec/sinty-auto -usb /run/sinty-auto/usb.sock -wireless
+NoDisplay=true
+OnlyShowIn=Singularity;

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
@@ -42,18 +43,20 @@ type Config struct {
 }
 
 type Unit struct {
-	cfg     Config
-	link    *aap.Link
-	mu      sync.Mutex
-	video   *os.File
-	audio   map[uint8]*os.File
-	cluster *os.File
-	frames  int
-	start   time.Time
-	opened  map[uint8]bool
-	ready   chan struct{}
-	once    sync.Once
-	micOn   bool
+	leaving  atomic.Bool
+	farewell chan struct{}
+	cfg      Config
+	link     *aap.Link
+	mu       sync.Mutex
+	video    *os.File
+	audio    map[uint8]*os.File
+	cluster  *os.File
+	frames   int
+	start    time.Time
+	opened   map[uint8]bool
+	ready    chan struct{}
+	once     sync.Once
+	micOn    bool
 }
 
 func resolutionCode(w, h int) int64 {
@@ -146,12 +149,21 @@ func (u *Unit) run() error {
 	}
 	u.logf("phone authenticated")
 	errs := make(chan error, 2)
+	u.farewell = make(chan struct{})
 	go func() { errs <- u.commands() }()
 	go func() {
 		for {
 			m, err := u.link.Receive()
 			if err != nil {
+				if u.leaving.Load() {
+					err = nil
+				}
 				errs <- err
+				return
+			}
+			if m.Channel == 0 && m.ID == aap.MsgByeResponse && u.leaving.Load() {
+				close(u.farewell)
+				errs <- nil
 				return
 			}
 			if err := u.dispatch(m); err != nil {
@@ -509,9 +521,13 @@ func (u *Unit) commands() error {
 				err = u.key(aap.KeycodeSearch, false)
 			}
 		case "bye":
+			u.leaving.Store(true)
 			u.send(0, aap.MsgByeRequest, new(pb.Writer).Int(1, 1))
-			time.Sleep(500 * time.Millisecond)
-			return io.EOF
+			select {
+			case <-u.farewell:
+			case <-time.After(2 * time.Second):
+			}
+			return nil
 		}
 		if err != nil {
 			return err

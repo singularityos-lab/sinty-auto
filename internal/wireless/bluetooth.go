@@ -39,6 +39,14 @@ func NewBluetooth(adapter string) (*Bluetooth, error) {
 	return &Bluetooth{conn: c, adapter: adapter}, nil
 }
 
+func (b *Bluetooth) Changes() <-chan *dbus.Signal {
+	ch := make(chan *dbus.Signal, 16)
+	b.conn.AddMatchSignal(dbus.WithMatchSender(bluez), dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchMember("PropertiesChanged"), dbus.WithMatchArg(0, deviceIface1))
+	b.conn.AddMatchSignal(dbus.WithMatchSender(bluez), dbus.WithMatchInterface("org.freedesktop.DBus.ObjectManager"), dbus.WithMatchMember("InterfacesAdded"))
+	b.conn.Signal(ch)
+	return ch
+}
+
 func (b *Bluetooth) HeadUnits() []HeadUnit {
 	objs := map[dbus.ObjectPath]map[string]map[string]dbus.Variant{}
 	if err := b.conn.Object(bluez, "/").Call("org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0).Store(&objs); err != nil {

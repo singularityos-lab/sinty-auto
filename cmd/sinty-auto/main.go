@@ -6,6 +6,8 @@ import (
 	"flag"
 	"log"
 	"net"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
@@ -19,7 +21,7 @@ func main() {
 	usb := flag.String("usb", "", "socket of the USB accessory link")
 	wl := flag.Bool("wireless", false, "reach head units over Bluetooth and Wi-Fi")
 	btAdapter := flag.String("bt-adapter", "", "Bluetooth adapter for head units, all when empty")
-	state := flag.String("state", "/var/lib/sinty-auto", "directory for the phone identity")
+	state := flag.String("state", defaultState(), "directory for the phone identity")
 	trace := flag.Bool("trace", false, "log every protocol message")
 	castBin := flag.String("cast", "sinty-cast", "output capture encoder")
 	audioBin := flag.String("audio", "sinty-cast-audio", "audio endpoint for the car")
@@ -63,12 +65,15 @@ func main() {
 	}
 	if *usb != "" {
 		go func() {
+			wait := time.Second
 			for {
 				c, err := net.Dial("unix", *usb)
 				if err != nil {
-					time.Sleep(2 * time.Second)
+					time.Sleep(wait)
+					wait = min(wait*2, time.Minute)
 					continue
 				}
+				wait = time.Second
 				log.Printf("waiting for a head unit on USB")
 				serve(c)
 			}
@@ -92,4 +97,14 @@ func main() {
 		}
 		serve(c)
 	}
+}
+
+func defaultState() string {
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+		return filepath.Join(d, "sinty-auto")
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(h, ".local", "state", "sinty-auto")
+	}
+	return "sinty-auto"
 }

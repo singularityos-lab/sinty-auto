@@ -80,6 +80,9 @@ func Serve(adapter string, session Session) {
 	}
 	log.Printf("wireless: waiting for paired head units")
 	failed := map[string]time.Time{}
+	changes := bt.Changes()
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
 	for {
 		for _, hu := range bt.HeadUnits() {
 			if t, ok := failed[hu.Address]; ok && time.Since(t) < time.Minute {
@@ -107,6 +110,13 @@ func Serve(adapter string, session Session) {
 			link.Close()
 			wifi.Leave()
 		}
-		time.Sleep(3 * time.Second)
+		select {
+		case <-changes:
+			time.Sleep(500 * time.Millisecond)
+			for len(changes) > 0 {
+				<-changes
+			}
+		case <-tick.C:
+		}
 	}
 }

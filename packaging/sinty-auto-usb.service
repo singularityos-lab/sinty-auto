@@ -4,6 +4,7 @@ ConditionPathExistsGlob=/sys/class/udc/*
 After=sys-kernel-config.mount
 
 [Service]
+ExecStartPre=-/sbin/modprobe -a libcomposite usb_f_fs
 ExecStart=/usr/libexec/sinty-auto-usb
 Restart=on-failure
 RestartSec=2

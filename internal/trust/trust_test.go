@@ -55,7 +55,11 @@ func status(t *testing.T, err error, want int64) {
 
 func TestOfficialChain(t *testing.T) {
 	root, _, rootKey := authority(t, "Sinty Car Root")
-	maker, makerKey, err := NewAuthority("Radio Maker", 5, root, mustKey(t, rootKey))
+	makerCSR, makerKey, err := NewRequest("Radio Maker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	maker, err := IssueAuthority(makerCSR, root, mustKey(t, rootKey), 5)
 	if err != nil {
 		t.Fatal(err)
 	}

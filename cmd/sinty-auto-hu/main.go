@@ -38,10 +38,18 @@ func main() {
 	mode := flag.String("trust", trust.Open, "who may connect: official for Sinty issued certificates only, open for paired phones")
 	roots := flag.String("roots", "", "PEM file of the Sinty root certificates")
 	accept := flag.String("pairing", "accept", "answer to a pairing request: accept or refuse")
+	receiver := flag.Bool("receiver", false, "run the receiver core the Android app embeds, handing it USB devices as open descriptors")
 	flag.Parse()
 	var w, h int
 	if _, err := fmt.Sscanf(*size, "%dx%d", &w, &h); err != nil {
 		log.Fatalf("bad size %q", *size)
+	}
+	if *receiver {
+		if err := runReceiver(w, h, *state, *out, *mode, *roots, *accept, *script); err != nil {
+			log.Fatalf("receiver: %v", err)
+		}
+		log.Printf("session ended: <nil>")
+		return
 	}
 	cert, err := identity.Load(*state, "Sinty Test Head Unit")
 	if err != nil {

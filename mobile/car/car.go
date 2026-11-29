@@ -52,6 +52,8 @@ const (
 	TrustOpen     = trust.Open
 )
 
+const quiet = 45 * time.Second
+
 type Host interface {
 	Log(line string)
 	State(state string, detail string)
@@ -85,6 +87,7 @@ type Receiver struct {
 	roots  *x509.CertPool
 
 	mu       sync.Mutex
+	refused  map[string]time.Time
 	unit     *headunit.Unit
 	listener net.Listener
 	mode     string
@@ -95,7 +98,7 @@ func NewReceiver(host Host, opt *Options) (*Receiver, error) {
 	if host == nil || opt == nil || opt.StateDir == "" {
 		return nil, errors.New("a host and a state directory are required")
 	}
-	r := &Receiver{host: host, opt: *opt, mode: trust.Open, paired: trust.OpenStore(filepath.Join(opt.StateDir, "phones.json"))}
+	r := &Receiver{host: host, opt: *opt, refused: map[string]time.Time{}, mode: trust.Open, paired: trust.OpenStore(filepath.Join(opt.StateDir, "phones.json"))}
 	if opt.TrustMode == trust.Official {
 		r.mode = trust.Official
 	}
@@ -138,9 +141,21 @@ func (r *Receiver) session(rw io.ReadWriter) error {
 	mode, night := r.mode, r.night
 	r.mu.Unlock()
 	policy := trust.Policy{Mode: mode, Roots: r.roots, Paired: r.paired, Local: id.Certificate.Certificate[0], Confirm: func(code, name string) bool {
+		r.mu.Lock()
+		last, recent := r.refused[code]
+		r.mu.Unlock()
+		if recent && time.Since(last) < quiet {
+			r.logf("pairing with %q, code %s: refused a moment ago, not asking again yet", name, code)
+			return false
+		}
 		r.host.State(StatePairing, code+" "+name)
 		ok := r.host.ConfirmPairing(code, name)
 		r.logf("pairing with %q, code %s: confirmed=%v", name, code, ok)
+		if !ok {
+			r.mu.Lock()
+			r.refused[code] = time.Now()
+			r.mu.Unlock()
+		}
 		return ok
 	}}
 	maker := r.opt.Make

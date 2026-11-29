@@ -53,13 +53,13 @@ func main() {
 		Events:  svc,
 		Logf:    log.Printf,
 	}
-	serve := func(c net.Conn) {
+	serve := func(c net.Conn) (refused bool) {
 		defer c.Close()
 		id, err := keeper.identity()
 		if err != nil {
 			log.Printf("no usable identity: %v", err)
 			svc.status.Refused(err.Error())
-			return
+			return true
 		}
 		session := cfg
 		session.Certificate = id.Certificate
@@ -72,10 +72,12 @@ func main() {
 		case errors.As(err, &auth), errors.As(err, &untrusted):
 			log.Printf("session refused: %v", err)
 			svc.status.Refused(err.Error())
+			return true
 		default:
 			log.Printf("session ended: %v", err)
 			svc.status.Refused("")
 		}
+		return false
 	}
 	if *usb != "" {
 		go func() {
@@ -109,7 +111,9 @@ func main() {
 				wait = time.Second
 				wireless.Tune(c)
 				log.Printf("reached the head unit at %s", *connect)
-				serve(c)
+				if serve(c) {
+					time.Sleep(time.Minute)
+				}
 				time.Sleep(time.Second)
 			}
 		}()

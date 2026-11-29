@@ -12,9 +12,9 @@ import (
 func usage() {
 	fmt.Fprint(os.Stderr, `usage:
   sinty-auto-pki root -out DIR [-name NAME] [-years N]
-  sinty-auto-pki maker -ca DIR -out DIR -name NAME [-years N]
   sinty-auto-pki request -out DIR -name NAME
   sinty-auto-pki issue -ca DIR -csr FILE -out FILE [-days N]
+  sinty-auto-pki issue -authority -ca DIR -csr FILE -out FILE [-years N]
 `)
 	os.Exit(2)
 }
@@ -47,6 +47,7 @@ func main() {
 	csr := fs.String("csr", "", "certificate request to sign")
 	years := fs.Int("years", 10, "validity of an authority")
 	days := fs.Int("days", 825, "validity of an issued certificate")
+	asAuthority := fs.Bool("authority", false, "issue a maker authority instead of a device certificate")
 	fs.Parse(os.Args[2:])
 	authority := func() {
 		certPEM, err := os.ReadFile(filepath.Join(*ca, "ca.crt"))
@@ -65,25 +66,21 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		switch os.Args[1] {
-		case "maker":
-			c, k, err := trust.NewAuthority(*name, *years, cert, key)
-			if err != nil {
-				fail(err)
-			}
-			write(*out, "ca", c, k, ".crt")
-		case "issue":
-			req, err := os.ReadFile(*csr)
-			if err != nil {
-				fail(err)
-			}
-			c, err := trust.Issue(req, cert, key, *days)
-			if err != nil {
-				fail(err)
-			}
-			if err := os.WriteFile(*out, c, 0o644); err != nil {
-				fail(err)
-			}
+		req, err := os.ReadFile(*csr)
+		if err != nil {
+			fail(err)
+		}
+		var c []byte
+		if *asAuthority {
+			c, err = trust.IssueAuthority(req, cert, key, *years)
+		} else {
+			c, err = trust.Issue(req, cert, key, *days)
+		}
+		if err != nil {
+			fail(err)
+		}
+		if err := os.WriteFile(*out, c, 0o644); err != nil {
+			fail(err)
 		}
 	}
 	switch os.Args[1] {
@@ -99,11 +96,6 @@ func main() {
 			fail(err)
 		}
 		write(*out, "ca", c, k, ".crt")
-	case "maker":
-		if *out == "" || *ca == "" || *name == "" {
-			usage()
-		}
-		authority()
 	case "request":
 		if *out == "" || *name == "" {
 			usage()

@@ -100,7 +100,34 @@ func NewRequest(name string) (csrPEM, keyPEM []byte, err error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), keyPEM, err
 }
 
-func Issue(csrPEM []byte, ca *x509.Certificate, caKey *ecdsa.PrivateKey, days int) ([]byte, error) {
+func IssueAuthority(csrPEM []byte, root *x509.Certificate, rootKey *ecdsa.PrivateKey, years int) ([]byte, error) {
+	req, err := parseRequest(csrPEM)
+	if err != nil {
+		return nil, err
+	}
+	n, err := serial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber:          n,
+		Subject:               pkix.Name{CommonName: req.Subject.CommonName, Organization: []string{"Sinty"}},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.AddDate(years, 0, 0),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, root, req.PublicKey, rootKey)
+	if err != nil {
+		return nil, err
+	}
+	return encodeCert(der), nil
+}
+
+func parseRequest(csrPEM []byte) (*x509.CertificateRequest, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
 		return nil, errors.New("the request is not PEM encoded")
@@ -111,6 +138,14 @@ func Issue(csrPEM []byte, ca *x509.Certificate, caKey *ecdsa.PrivateKey, days in
 	}
 	if err := req.CheckSignature(); err != nil {
 		return nil, errors.New("the request is not signed by its own key")
+	}
+	return req, nil
+}
+
+func Issue(csrPEM []byte, ca *x509.Certificate, caKey *ecdsa.PrivateKey, days int) ([]byte, error) {
+	req, err := parseRequest(csrPEM)
+	if err != nil {
+		return nil, err
 	}
 	n, err := serial()
 	if err != nil {

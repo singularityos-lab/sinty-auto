@@ -93,6 +93,7 @@ class MainActivity : Activity(), Host, SurfaceHolder.Callback {
         options.make = Build.MANUFACTURER
         options.model = Build.MODEL
         receiver = Receiver(this, options)
+        adoptDeviceCertificate()
         receiver.night(night())
         video = Video(videoWidth, videoHeight, ::note)
         sound = Sound(::note)
@@ -105,16 +106,35 @@ class MainActivity : Activity(), Host, SurfaceHolder.Callback {
         note("ready at ${videoWidth}x$videoHeight, trust ${options.trustMode}, Sinty roots ${receiver.hasSintyRoots()}")
     }
 
+    private val provisioned = listOf("/vendor/etc/sinty-car", "/product/etc/sinty-car")
+
     private fun roots(): String {
-        val names = mutableListOf("roots.pem")
-        val extra = java.io.File(filesDir, "roots.pem")
         val text = StringBuilder()
         try {
-            assets.open(names[0]).use { text.append(it.readBytes().toString(Charsets.US_ASCII)) }
+            assets.open("roots.pem").use { text.append(it.readBytes().toString(Charsets.US_ASCII)) }
         } catch (_: Exception) {
         }
-        if (extra.exists()) text.append(extra.readText())
+        for (dir in provisioned + filesDir.absolutePath) {
+            val file = java.io.File(dir, "roots.pem")
+            if (file.canRead()) text.append(file.readText())
+        }
         return text.toString()
+    }
+
+    private fun adoptDeviceCertificate() {
+        if (java.io.File(filesDir, "device/device.crt").exists()) return
+        for (dir in provisioned) {
+            val certificate = java.io.File(dir, "device.crt")
+            val key = java.io.File(dir, "device.key")
+            if (!certificate.canRead() || !key.canRead()) continue
+            try {
+                receiver.installDeviceCertificate(certificate.readText(), key.readText())
+                note("device certificate adopted from $dir")
+            } catch (e: Exception) {
+                note("device certificate in $dir refused: ${e.message}")
+            }
+            return
+        }
     }
 
     private fun night(): Boolean {

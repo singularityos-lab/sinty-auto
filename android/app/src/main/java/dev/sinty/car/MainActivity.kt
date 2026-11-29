@@ -71,7 +71,9 @@ class MainActivity : Activity(), Host, SurfaceHolder.Callback {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val metrics = resources.displayMetrics
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealMetrics(metrics)
         val wide = maxOf(metrics.widthPixels, metrics.heightPixels)
         val tall = minOf(metrics.widthPixels, metrics.heightPixels)
         when {

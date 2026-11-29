@@ -18,6 +18,7 @@ import (
 
 func main() {
 	listen := flag.String("listen", "", "TCP address to wait for a head unit on")
+	connect := flag.String("connect", "", "address of a head unit already reachable on the network")
 	usb := flag.String("usb", "", "socket of the USB accessory link")
 	wl := flag.Bool("wireless", false, "reach head units over Bluetooth and Wi-Fi")
 	btAdapter := flag.String("bt-adapter", "", "Bluetooth adapter for head units, all when empty")
@@ -94,6 +95,24 @@ func main() {
 	}
 	if *wl {
 		go wireless.Serve(*btAdapter, func(c net.Conn) { serve(c) })
+	}
+	if *connect != "" {
+		go func() {
+			wait := time.Second
+			for {
+				c, err := net.DialTimeout("tcp", *connect, 10*time.Second)
+				if err != nil {
+					time.Sleep(wait)
+					wait = min(wait*2, 30*time.Second)
+					continue
+				}
+				wait = time.Second
+				wireless.Tune(c)
+				log.Printf("reached the head unit at %s", *connect)
+				serve(c)
+				time.Sleep(time.Second)
+			}
+		}()
 	}
 	if *listen == "" {
 		select {}

@@ -25,6 +25,7 @@ class Video(private val width: Int, private val height: Int, private val log: (S
     }
 
     fun attach(target: Surface?) {
+        if (target != null && target === surface && running) return
         stop()
         surface = target
         if (target == null) return

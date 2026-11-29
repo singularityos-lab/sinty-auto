@@ -559,16 +559,23 @@ func (s *Session) input(svc *service, m aap.Message) error {
 			for _, p := range t.Subs(1) {
 				ptrs = append(ptrs, Pointer{X: int(p.Int(1)), Y: int(p.Int(2)), ID: int(p.Int(3))})
 			}
+			if action := int(t.Int(3)); action != aap.TouchMove && len(ptrs) > 0 {
+				s.logf("touch action %d at %d,%d", action, ptrs[0].X, ptrs[0].Y)
+			}
 			s.cfg.Input.Touch(int(t.Int(3)), int(t.Int(2)), ptrs)
 		}
 		if k := body.Sub(4); k != nil {
 			for _, key := range k.Subs(1) {
+				if key.Bool(2) {
+					s.logf("key %d pressed", key.Int(1))
+				}
 				s.cfg.Input.Key(int(key.Int(1)), key.Bool(2), key.Bool(4))
 			}
 		}
 		if r := body.Sub(6); r != nil {
 			for _, rel := range r.Subs(1) {
 				if rel.Int(1) == aap.KeycodeRotary {
+					s.logf("knob turned by %d", int32(rel.Int(2)))
 					s.cfg.Input.Rotary(int(int32(rel.Int(2))))
 				}
 			}

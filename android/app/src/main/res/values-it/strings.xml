@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="waiting_title">Collega il tuo telefono Sinty</string>
+    <string name="waiting_body">Inseriscilo nella porta USB, oppure abbinalo via Bluetooth per collegarlo senza cavo.</string>
+    <string name="waiting_network">Su questa rete: %1$s</string>
+    <string name="settings">Impostazioni</string>
+    <string name="done">Fine</string>
+    <string name="make_visible">Rendi visibile questa radio</string>
+    <string name="pair_title">Abbinare %1$s?</string>
+    <string name="pair_body">Controlla che il telefono mostri lo stesso codice, poi conferma su entrambi.</string>
+    <string name="pair">Abbina</string>
+    <string name="refuse">Rifiuta</string>
+    <string name="refused_title">Il telefono è stato rifiutato</string>
+    <string name="refused_not_paired">Non è abbinato a questa radio.</string>
+    <string name="refused_not_sinty">Il suo certificato non è stato emesso da Sinty.</string>
+    <string name="refused_invalid">Il suo certificato non è valido.</string>
+    <string name="ended_title">Scollegato</string>
+    <string name="who_title">Chi può collegarsi</string>
+    <string name="who_open">Telefoni abbinati con un codice</string>
+    <string name="who_open_body">Un telefono nuovo mostra un codice su entrambi gli schermi prima di collegarsi.</string>
+    <string name="who_official">Solo telefoni certificati Sinty</string>
+    <string name="who_official_body">Si collegano solo i telefoni con un certificato emesso da Sinty, senza abbinamento.</string>
+    <string name="who_official_missing">Questa versione non contiene il certificato radice di Sinty.</string>
+    <string name="paired_title">Telefoni abbinati</string>
+    <string name="paired_none">Nessun telefono è ancora abbinato.</string>
+    <string name="forget">Dimentica</string>
+    <string name="night">Modalità notte</string>
+    <string name="night_body">Chiede al telefono di usare colori scuri.</string>
+    <string name="microphone_needed">Consenti il microfono per parlare attraverso la radio.</string>
+</resources>

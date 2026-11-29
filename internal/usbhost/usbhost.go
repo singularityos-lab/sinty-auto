@@ -40,6 +40,60 @@ type bulkReq struct {
 type Device struct {
 	f    *os.File
 	Path string
+	desc []byte
+}
+
+func Attach(fd uintptr, descriptors []byte) *Device {
+	return &Device{f: os.NewFile(fd, "usb"), Path: "usb", desc: descriptors}
+}
+
+func (d *Device) descriptors() ([]byte, error) {
+	if d.desc != nil {
+		return d.desc, nil
+	}
+	return os.ReadFile(d.Path)
+}
+
+func (d *Device) IsAccessory() bool {
+	raw, err := d.descriptors()
+	if err != nil || len(raw) < 12 {
+		return false
+	}
+	vendor := uint16(raw[8]) | uint16(raw[9])<<8
+	product := uint16(raw[10]) | uint16(raw[11])<<8
+	return vendor == accVendor && (product == 0x2d00 || product == 0x2d01)
+}
+
+func (d *Device) Switch(id Strings, logf func(string, ...any)) (bool, error) {
+	ver := make([]byte, 2)
+	n, err := d.Control(0xC0, 51, 0, 0, ver)
+	if err != nil || n != 2 || ver[0] == 0 {
+		return false, nil
+	}
+	logf("device speaks accessory protocol %d", ver[0])
+	for idx, s := range []string{id.Manufacturer, id.Model, id.Description, id.Version, id.URI, id.Serial} {
+		if _, err := d.Control(0x40, 52, 0, uint16(idx), append([]byte(s), 0)); err != nil {
+			return false, fmt.Errorf("send string %d: %w", idx, err)
+		}
+	}
+	if _, err := d.Control(0x40, 53, 0, 0, nil); err != nil {
+		return false, fmt.Errorf("start accessory mode: %w", err)
+	}
+	logf("asked the phone to switch to accessory mode")
+	return true, nil
+}
+
+func (d *Device) Link(logf func(string, ...any)) (*Link, error) {
+	a, err := d.accessory()
+	if err != nil {
+		return nil, err
+	}
+	iface := uint32(a.iface)
+	if _, err := d.ioctl(ioctlClaim, unsafe.Pointer(&iface)); err != nil {
+		return nil, fmt.Errorf("claim accessory interface: %w", err)
+	}
+	logf("phone in accessory mode at %s, interface %d, endpoints %#02x %#02x", d.Path, a.iface, a.in, a.out)
+	return &Link{d: d, in: a.in, out: a.out, buf: make([]byte, 16384)}, nil
 }
 
 type info struct {
@@ -130,7 +184,7 @@ type accessory struct {
 }
 
 func (d *Device) accessory() (accessory, error) {
-	raw, err := os.ReadFile(d.Path)
+	raw, err := d.descriptors()
 	if err != nil {
 		return accessory{}, err
 	}
@@ -213,18 +267,12 @@ func Connect(id Strings, logf func(string, ...any), timeout time.Duration) (*Lin
 				if err != nil {
 					continue
 				}
-				a, err := d.accessory()
+				l, err := d.Link(logf)
 				if err != nil {
 					d.Close()
 					return nil, err
 				}
-				iface := uint32(a.iface)
-				if _, err := d.ioctl(ioctlClaim, unsafe.Pointer(&iface)); err != nil {
-					d.Close()
-					return nil, fmt.Errorf("claim accessory interface: %w", err)
-				}
-				logf("phone in accessory mode at %s (%04x:%04x), interface %d, endpoints %#02x %#02x", d.Path, i.vendor, i.product, a.iface, a.in, a.out)
-				return &Link{d: d, in: a.in, out: a.out, buf: make([]byte, 16384)}, nil
+				return l, nil
 			}
 			key := fmt.Sprintf("%d-%d", i.bus, i.dev)
 			if switched[key] {
@@ -234,27 +282,12 @@ func Connect(id Strings, logf func(string, ...any), timeout time.Duration) (*Lin
 			if err != nil {
 				continue
 			}
-			ver := make([]byte, 2)
-			n, err := d.Control(0xC0, 51, 0, 0, ver)
-			if err != nil || n != 2 || ver[0] == 0 {
-				d.Close()
-				switched[key] = true
-				continue
-			}
-			logf("device %04x:%04x speaks accessory protocol %d", i.vendor, i.product, ver[0])
-			for idx, s := range []string{id.Manufacturer, id.Model, id.Description, id.Version, id.URI, id.Serial} {
-				if _, err := d.Control(0x40, 52, 0, uint16(idx), append([]byte(s), 0)); err != nil {
-					d.Close()
-					return nil, fmt.Errorf("send string %d: %w", idx, err)
-				}
-			}
-			if _, err := d.Control(0x40, 53, 0, 0, nil); err != nil {
-				d.Close()
-				return nil, fmt.Errorf("start accessory mode: %w", err)
-			}
+			_, err = d.Switch(id, logf)
 			d.Close()
+			if err != nil {
+				return nil, err
+			}
 			switched[key] = true
-			logf("asked the phone to switch to accessory mode")
 		}
 		time.Sleep(200 * time.Millisecond)
 	}

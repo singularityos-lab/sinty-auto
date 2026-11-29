@@ -10,7 +10,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/singularityos-lab/sinty-auto/internal/bt"
-	"github.com/singularityos-lab/sinty-auto/internal/pb"
 	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
 
@@ -104,30 +103,7 @@ func (w *wirelessUnit) attempt(wait time.Duration) (net.Conn, error) {
 	if ifc, err := net.InterfaceByName(c.iface); err == nil {
 		bssid = ifc.HardwareAddr.String()
 	}
-	wireless.Write(link, wireless.MsgStartRequest, new(pb.Writer).String(1, c.ip).Int(2, int64(c.port)).Bytes())
-	log.Printf("sent start request %s:%d", c.ip, c.port)
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		for {
-			m, err := wireless.Read(link)
-			if err != nil {
-				return
-			}
-			body, _ := pb.Decode(m.Body)
-			switch m.ID {
-			case wireless.MsgInfoRequest:
-				log.Printf("phone asks for the network")
-				wireless.Write(link, wireless.MsgInfoResponse, new(pb.Writer).String(1, c.ssid).String(2, c.psk).String(3, bssid).Int(4, wireless.SecurityWPA2Personal).Int(5, 1).Bytes())
-			case wireless.MsgStartResponse:
-				log.Printf("phone joined as %s port %d status %d", body.String(1), body.Int(2), body.Int(3))
-			case wireless.MsgConnectStatus:
-				log.Printf("phone connect status %d", int32(body.Int(1)))
-			default:
-				log.Printf("wireless message %d", m.ID)
-			}
-		}
-	}()
+	closed := wireless.Offer(link, wireless.Access{SSID: c.ssid, PSK: c.psk, BSSID: bssid, IP: c.ip, Port: c.port}, log.Printf)
 	got := make(chan accepted, 1)
 	w.ln.(*net.TCPListener).SetDeadline(time.Now().Add(60 * time.Second))
 	go func() {

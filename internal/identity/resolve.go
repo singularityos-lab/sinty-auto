@@ -86,13 +86,17 @@ func Check(certPEM, keyPEM []byte, now time.Time) (*x509.Certificate, error) {
 }
 
 func Import(dir string, certPEM, keyPEM []byte) error {
+	return ImportAs(dir, "user", certPEM, keyPEM)
+}
+
+func ImportAs(dir, base string, certPEM, keyPEM []byte) error {
 	if _, err := Check(certPEM, keyPEM, time.Now()); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	c, k := pair(dir, "user")
+	c, k := pair(dir, base)
 	if err := os.WriteFile(k, keyPEM, 0o600); err != nil {
 		return err
 	}

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sinty Car</string>
+    <string name="waiting_title">Connect your Sinty phone</string>
+    <string name="waiting_body">Plug it into the USB port, or pair it over Bluetooth to connect without a cable.</string>
+    <string name="waiting_network">On this network: %1$s</string>
+    <string name="settings">Settings</string>
+    <string name="done">Done</string>
+    <string name="make_visible">Make this radio visible</string>
+    <string name="pair_title">Pair %1$s?</string>
+    <string name="pair_body">Check that the phone shows the same code, then confirm on both.</string>
+    <string name="pair">Pair</string>
+    <string name="refuse">Refuse</string>
+    <string name="refused_title">The phone was refused</string>
+    <string name="refused_not_paired">It is not paired with this radio.</string>
+    <string name="refused_not_sinty">Its certificate was not issued by Sinty.</string>
+    <string name="refused_invalid">Its certificate is not valid.</string>
+    <string name="ended_title">Disconnected</string>
+    <string name="who_title">Who can connect</string>
+    <string name="who_open">Phones paired with a code</string>
+    <string name="who_open_body">A new phone shows a code on both screens before it connects.</string>
+    <string name="who_official">Sinty certified phones only</string>
+    <string name="who_official_body">Only phones with a certificate issued by Sinty connect, with no pairing.</string>
+    <string name="who_official_missing">This build carries no Sinty root certificate.</string>
+    <string name="paired_title">Paired phones</string>
+    <string name="paired_none">No phone is paired yet.</string>
+    <string name="forget">Forget</string>
+    <string name="night">Night mode</string>
+    <string name="night_body">Tells the phone to use dark colours.</string>
+    <string name="microphone_needed">Allow the microphone to talk through the radio.</string>
+</resources>

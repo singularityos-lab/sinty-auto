@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
-	"github.com/singularityos-lab/sinty-auto/internal/identity"
 	"github.com/singularityos-lab/sinty-auto/internal/phone"
+	"github.com/singularityos-lab/sinty-auto/internal/trust"
 	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
 
@@ -25,11 +25,10 @@ func main() {
 	trace := flag.Bool("trace", false, "log every protocol message")
 	castBin := flag.String("cast", "sinty-cast", "output capture encoder")
 	audioBin := flag.String("audio", "sinty-cast-audio", "audio endpoint for the car")
+	device := flag.String("device-identity", "/etc/sinty-auto", "directory of the certificate the manufacturer provisioned")
+	roots := flag.String("roots", "/usr/share/sinty-auto/roots.pem", "PEM file of the Sinty root certificates")
+	pairing := flag.String("pairing", "ask", "answer to an unknown head unit: ask the user, accept or refuse")
 	flag.Parse()
-	cert, err := identity.Load(*state, "Sinty")
-	if err != nil {
-		log.Fatal(err)
-	}
 	var tr func(string, aap.Message)
 	if *trace {
 		tr = func(dir string, m aap.Message) {
@@ -41,27 +40,41 @@ func main() {
 		}
 	}
 	svc := newServices(*castBin, *audioBin)
+	keeper := newGuard(*state, *device, *roots, *pairing, svc.status)
 	cfg := phone.Config{
-		Name:        "Sinty",
-		Certificate: cert,
-		Video:       svc.video,
-		Audio:       svc.audio,
-		Input:       svc.input,
-		Mic:         svc.mic,
-		Sensors:     svc.sensors,
-		Feeds:       svc.feeds(),
-		Events:      svc,
-		Logf:        log.Printf,
+		Name:    "Sinty",
+		Video:   svc.video,
+		Audio:   svc.audio,
+		Input:   svc.input,
+		Mic:     svc.mic,
+		Sensors: svc.sensors,
+		Feeds:   svc.feeds(),
+		Events:  svc,
+		Logf:    log.Printf,
 	}
 	serve := func(c net.Conn) {
-		err := phone.Run(c, cfg, tr)
-		var auth phone.AuthError
-		if errors.As(err, &auth) {
-			log.Printf("head unit refused the phone certificate: %v", err)
-		} else {
-			log.Printf("session ended: %v", err)
+		defer c.Close()
+		id, err := keeper.identity()
+		if err != nil {
+			log.Printf("no usable identity: %v", err)
+			svc.status.Refused(err.Error())
+			return
 		}
-		c.Close()
+		session := cfg
+		session.Certificate = id.Certificate
+		session.Authorize = keeper.policy(id.Certificate.Certificate[0]).Authorize
+		log.Printf("presenting the %s certificate %q", id.Source, trust.Name(id.Leaf))
+		err = phone.Run(c, session, tr)
+		var auth phone.AuthError
+		var untrusted phone.UntrustedError
+		switch {
+		case errors.As(err, &auth), errors.As(err, &untrusted):
+			log.Printf("session refused: %v", err)
+			svc.status.Refused(err.Error())
+		default:
+			log.Printf("session ended: %v", err)
+			svc.status.Refused("")
+		}
 	}
 	if *usb != "" {
 		go func() {

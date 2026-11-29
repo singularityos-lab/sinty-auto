@@ -13,17 +13,25 @@ import (
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/pb"
+	"github.com/singularityos-lab/sinty-auto/internal/trust"
 )
 
 type AuthError struct{ Status int64 }
 
 func (e AuthError) Error() string {
-	return fmt.Sprintf("the head unit refused our certificate (status %d)", e.Status)
+	return "the head unit refused the phone: " + trust.Reason(e.Status)
 }
+
+type UntrustedError struct{ Cause error }
+
+func (e UntrustedError) Error() string { return "the head unit is not trusted: " + e.Cause.Error() }
+
+func (e UntrustedError) Unwrap() error { return e.Cause }
 
 type Config struct {
 	Name        string
 	Certificate tls.Certificate
+	Authorize   func(chain [][]byte) error
 	Video       VideoSource
 	Audio       AudioSource
 	Input       InputSink
@@ -152,6 +160,11 @@ func (s *Session) run() error {
 	}
 	if certs := s.link.PeerCertificates(); len(certs) > 0 {
 		s.peerSum = sha256.Sum256(certs[0])
+	}
+	if s.cfg.Authorize != nil {
+		if err := s.cfg.Authorize(s.link.PeerCertificates()); err != nil {
+			return UntrustedError{err}
+		}
 	}
 	m, err = s.link.Receive()
 	if err != nil {

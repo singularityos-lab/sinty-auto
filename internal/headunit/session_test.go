@@ -2,7 +2,6 @@ package headunit
 
 import (
 	"net"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,8 +33,13 @@ func TestSessionWithPhone(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- phone.Run(a, phone.Config{Name: "Sinty", Certificate: pc, Logf: t.Logf}, nil) }()
-	cfg := Config{Width: 800, Height: 480, Out: t.TempDir(), Certificate: hc, Commands: strings.NewReader("wait 300\nbye\n"), Logf: t.Logf}
-	if err := Run(b, cfg, nil); err != nil {
+	u := New(b, Config{Width: 800, Height: 480, Certificate: hc, Logf: t.Logf}, nil)
+	go func() {
+		<-u.Ready()
+		time.Sleep(300 * time.Millisecond)
+		u.Leave()
+	}()
+	if err := u.Run(); err != nil {
 		t.Fatalf("head unit: %v", err)
 	}
 	select {

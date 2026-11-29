@@ -1,23 +1,20 @@
 package headunit
 
 import (
-	"bufio"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/pb"
+	"github.com/singularityos-lab/sinty-auto/internal/trust"
 )
 
 const (
@@ -33,12 +30,30 @@ const (
 	chPhone       = 10
 )
 
+type Sink interface {
+	Video(data []byte)
+	Audio(stream int, pcm []byte)
+	Microphone(open bool)
+	Cluster(line string)
+	TurnImage(png []byte)
+}
+
+type Maker struct {
+	Make    string
+	Model   string
+	Year    string
+	Serial  string
+	Display string
+}
+
 type Config struct {
 	Width       int
 	Height      int
-	Out         string
+	Density     int
 	Certificate tls.Certificate
-	Commands    io.Reader
+	Maker       Maker
+	Sink        Sink
+	Authorize   func(chain [][]byte) error
 	Logf        func(string, ...any)
 }
 
@@ -48,9 +63,6 @@ type Unit struct {
 	cfg      Config
 	link     *aap.Link
 	mu       sync.Mutex
-	video    *os.File
-	audio    map[uint8]*os.File
-	cluster  *os.File
 	frames   int
 	start    time.Time
 	opened   map[uint8]bool
@@ -69,33 +81,20 @@ func resolutionCode(w, h int) int64 {
 	return aap.Res800x480
 }
 
-func Run(rw io.ReadWriter, cfg Config, trace func(string, aap.Message)) error {
-	if err := os.MkdirAll(cfg.Out, 0o755); err != nil {
-		return err
+func New(rw io.ReadWriter, cfg Config, trace func(string, aap.Message)) *Unit {
+	if cfg.Density == 0 {
+		cfg.Density = 160
 	}
-	u := &Unit{cfg: cfg, link: aap.NewLink(rw), audio: map[uint8]*os.File{}, opened: map[uint8]bool{}, ready: make(chan struct{}), start: time.Now()}
+	u := &Unit{cfg: cfg, link: aap.NewLink(rw), opened: map[uint8]bool{}, ready: make(chan struct{}), farewell: make(chan struct{}), start: time.Now()}
 	u.link.Trace = trace
-	defer u.close()
-	return u.run()
+	return u
 }
+
+func (u *Unit) Ready() <-chan struct{} { return u.ready }
 
 func (u *Unit) logf(format string, args ...any) {
 	if u.cfg.Logf != nil {
 		u.cfg.Logf(format, args...)
-	}
-}
-
-func (u *Unit) close() {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.video != nil {
-		u.video.Close()
-	}
-	for _, f := range u.audio {
-		f.Close()
-	}
-	if u.cluster != nil {
-		u.cluster.Close()
 	}
 }
 
@@ -107,7 +106,7 @@ func (u *Unit) send(ch uint8, id uint16, w *pb.Writer) error {
 	return u.link.Send(aap.Message{Channel: ch, ID: id, Body: body, Encrypted: true, Control: ch != 0 && (id == aap.MsgChannelOpen || id == aap.MsgChannelOpenReply)})
 }
 
-func (u *Unit) run() error {
+func (u *Unit) Run() error {
 	req := binary.BigEndian.AppendUint16(nil, 1)
 	req = binary.BigEndian.AppendUint16(req, 7)
 	if err := u.link.Send(aap.Message{ID: aap.MsgVersionRequest, Body: req}); err != nil {
@@ -129,28 +128,24 @@ func (u *Unit) run() error {
 			if len(raw) == 0 {
 				return errors.New("the phone sent no certificate")
 			}
-			c, err := x509.ParseCertificate(raw[0])
-			if err != nil {
-				return err
-			}
-			for _, o := range c.Subject.Organization {
-				if o == "CarService" {
-					return nil
-				}
-			}
-			return fmt.Errorf("invalid peer certificate name %v", c.Subject.Organization)
+			return nil
 		},
 	}
 	if err := u.link.Handshake(tcfg, true); err != nil {
 		return fmt.Errorf("TLS handshake: %w", err)
 	}
-	if err := u.link.Send(aap.Message{ID: aap.MsgAuthComplete, Body: new(pb.Writer).Int(1, 0).Bytes()}); err != nil {
+	var refusal error
+	if u.cfg.Authorize != nil {
+		refusal = u.cfg.Authorize(u.link.PeerCertificates())
+	}
+	if err := u.link.Send(aap.Message{ID: aap.MsgAuthComplete, Body: new(pb.Writer).Int(1, trust.Status(refusal)).Bytes()}); err != nil {
 		return err
 	}
+	if refusal != nil {
+		return fmt.Errorf("phone refused: %w", refusal)
+	}
 	u.logf("phone authenticated")
-	errs := make(chan error, 2)
-	u.farewell = make(chan struct{})
-	go func() { errs <- u.commands() }()
+	errs := make(chan error, 1)
 	go func() {
 		for {
 			m, err := u.link.Receive()
@@ -186,7 +181,7 @@ func (u *Unit) discovery() *pb.Writer {
 	}
 	svc(chSensors, 2, sensors)
 	video := new(pb.Writer).Int(1, aap.CodecH264BP).
-		Message(4, new(pb.Writer).Int(1, resolutionCode(u.cfg.Width, u.cfg.Height)).Int(2, aap.Rate30).Int(3, 0).Int(4, 0).Int(5, 160))
+		Message(4, new(pb.Writer).Int(1, resolutionCode(u.cfg.Width, u.cfg.Height)).Int(2, aap.Rate30).Int(3, 0).Int(4, 0).Int(5, int64(u.cfg.Density)))
 	svc(chVideo, 3, video)
 	audio := func(stream, rate, channels int) *pb.Writer {
 		return new(pb.Writer).Int(1, aap.CodecPCM).Int(2, int64(stream)).
@@ -205,8 +200,9 @@ func (u *Unit) discovery() *pb.Writer {
 	svc(chNav, 8, new(pb.Writer).Int(1, 500).Int(2, 1))
 	svc(chMediaStatus, 9, new(pb.Writer))
 	svc(chPhone, 10, new(pb.Writer))
-	w.String(2, "Sinty").String(3, "Test Head Unit").String(4, "2026").String(5, "sinty-hu").Int(6, 0).
-		String(7, "Sinty").String(8, "Test Head Unit").String(9, "1").String(10, "1.0").String(14, "Sinty Test Head Unit")
+	k := u.cfg.Maker
+	w.String(2, k.Make).String(3, k.Model).String(4, k.Year).String(5, k.Serial).Int(6, 0).
+		String(7, k.Make).String(8, k.Model).String(9, "1").String(10, "1.0").String(14, k.Display)
 	return w
 }
 
@@ -255,7 +251,7 @@ func (u *Unit) dispatch(m aap.Message) error {
 			if err := u.send(chSensors, aap.SensorResponse, new(pb.Writer).Int(1, 0)); err != nil {
 				return err
 			}
-			return u.sendSensor(int(body.Int(1)), "")
+			return u.Sensor(int(body.Int(1)), "")
 		}
 	case chMic:
 		switch m.ID {
@@ -266,11 +262,11 @@ func (u *Unit) dispatch(m aap.Message) error {
 				return err
 			}
 			u.mu.Lock()
-			start := open && !u.micOn
+			changed := open != u.micOn
 			u.micOn = open
 			u.mu.Unlock()
-			if start {
-				go u.speak()
+			if changed && u.cfg.Sink != nil {
+				u.cfg.Sink.Microphone(open)
 			}
 		case aap.MediaAck:
 		}
@@ -313,14 +309,12 @@ func (u *Unit) mediaSink(m aap.Message, body pb.Message) error {
 	case aap.MediaStop:
 		u.logf("channel %d stopped", m.Channel)
 	case aap.MediaCodecConfig:
-		return u.write(m.Channel, m.Body)
+		u.write(m.Channel, m.Body)
 	case aap.MediaData:
 		if len(m.Body) < 8 {
 			return nil
 		}
-		if err := u.write(m.Channel, m.Body[8:]); err != nil {
-			return err
-		}
+		u.write(m.Channel, m.Body[8:])
 		if m.Channel == chVideo {
 			u.mu.Lock()
 			u.frames++
@@ -337,41 +331,27 @@ func (u *Unit) mediaSink(m aap.Message, body pb.Message) error {
 	return nil
 }
 
-func (u *Unit) write(ch uint8, data []byte) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	var err error
-	if ch == chVideo {
-		if u.video == nil {
-			if u.video, err = os.Create(filepath.Join(u.cfg.Out, "projection.h264")); err != nil {
-				return err
-			}
-		}
-		_, err = u.video.Write(data)
-		return err
+func (u *Unit) write(ch uint8, data []byte) {
+	if u.cfg.Sink == nil {
+		return
 	}
-	f := u.audio[ch]
-	if f == nil {
-		name := map[uint8]string{chMedia: "media-48k-stereo.pcm", chGuidance: "guidance-16k.pcm", chSystem: "system-16k.pcm"}[ch]
-		if f, err = os.Create(filepath.Join(u.cfg.Out, name)); err != nil {
-			return err
-		}
-		u.audio[ch] = f
+	switch ch {
+	case chVideo:
+		u.cfg.Sink.Video(data)
+	case chMedia:
+		u.cfg.Sink.Audio(aap.StreamMedia, data)
+	case chGuidance:
+		u.cfg.Sink.Audio(aap.StreamGuidance, data)
+	case chSystem:
+		u.cfg.Sink.Audio(aap.StreamSystem, data)
 	}
-	_, err = f.Write(data)
-	return err
 }
 
 func (u *Unit) clusterf(format string, args ...any) {
 	line := fmt.Sprintf("%8.3f ", time.Since(u.start).Seconds()) + fmt.Sprintf(format, args...)
 	u.logf("cluster: %s", line)
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.cluster == nil {
-		u.cluster, _ = os.Create(filepath.Join(u.cfg.Out, "cluster.log"))
-	}
-	if u.cluster != nil {
-		fmt.Fprintln(u.cluster, line)
+	if u.cfg.Sink != nil {
+		u.cfg.Sink.Cluster(line)
 	}
 }
 
@@ -383,7 +363,9 @@ func (u *Unit) clusterLine(m aap.Message, body pb.Message) error {
 		img := ""
 		if f, ok := body.Get(4); ok {
 			img = fmt.Sprintf(" image=%dB", len(f.Data))
-			os.WriteFile(filepath.Join(u.cfg.Out, "cluster-turn.png"), f.Data, 0o644)
+			if u.cfg.Sink != nil {
+				u.cfg.Sink.TurnImage(f.Data)
+			}
 		}
 		u.clusterf("turn event=%d side=%d road=%q angle=%d%s", body.Int(3), body.Int(2), body.String(1), body.Int(6), img)
 	case aap.NavDistance:
@@ -392,7 +374,7 @@ func (u *Unit) clusterLine(m aap.Message, body pb.Message) error {
 	return nil
 }
 
-func (u *Unit) sendSensor(kind int, arg string) error {
+func (u *Unit) Sensor(kind int, arg string) error {
 	w := new(pb.Writer)
 	switch kind {
 	case aap.SensorNightMode:
@@ -418,7 +400,7 @@ func (u *Unit) sendSensor(kind int, arg string) error {
 	return u.send(chSensors, aap.SensorBatch, w)
 }
 
-func (u *Unit) touch(action, index int, pts [][2]int) error {
+func (u *Unit) Touch(action, index int, pts [][2]int) error {
 	t := new(pb.Writer)
 	for i, p := range pts {
 		t.Message(1, new(pb.Writer).Int(1, int64(p[0])).Int(2, int64(p[1])).Int(3, int64(i)))
@@ -428,110 +410,35 @@ func (u *Unit) touch(action, index int, pts [][2]int) error {
 	return u.send(chInput, aap.InputReport, r)
 }
 
-func (u *Unit) key(code int, down bool) error {
+func (u *Unit) Key(code int, down bool) error {
 	k := new(pb.Writer).Message(1, new(pb.Writer).Int(1, int64(code)).Bool(2, down).Int(3, 0).Bool(4, false))
 	return u.send(chInput, aap.InputReport, new(pb.Writer).Uint(1, uint64(time.Now().UnixNano()/1000)).Message(4, k))
 }
 
-func (u *Unit) rotate(delta int) error {
+func (u *Unit) Rotate(delta int) error {
 	r := new(pb.Writer).Message(1, new(pb.Writer).Int(1, aap.KeycodeRotary).Int(2, int64(int32(delta))))
 	return u.send(chInput, aap.InputReport, new(pb.Writer).Uint(1, uint64(time.Now().UnixNano()/1000)).Message(6, r))
 }
 
-func (u *Unit) speak() {
-	tone := make([]byte, 16000/50*2)
-	for i := 0; i < len(tone)/2; i++ {
-		v := int16(0)
-		if (i/20)%2 == 0 {
-			v = 6000
-		} else {
-			v = -6000
-		}
-		binary.LittleEndian.PutUint16(tone[2*i:], uint16(v))
+func (u *Unit) Microphone(pcm []byte) error {
+	u.mu.Lock()
+	on := u.micOn
+	u.mu.Unlock()
+	if !on {
+		return nil
 	}
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for range tick.C {
-		u.mu.Lock()
-		on := u.micOn
-		u.mu.Unlock()
-		if !on {
-			return
-		}
-		body := binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano()/1000))
-		if err := u.link.Send(aap.Message{Channel: chMic, ID: aap.MediaData, Body: append(body, tone...), Encrypted: true}); err != nil {
-			return
-		}
-	}
+	body := binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano()/1000))
+	return u.link.Send(aap.Message{Channel: chMic, ID: aap.MediaData, Body: append(body, pcm...), Encrypted: true})
 }
 
-func (u *Unit) commands() error {
-	if u.cfg.Commands == nil {
-		select {}
+func (u *Unit) Leave() {
+	if u.leaving.Swap(true) {
+		return
 	}
-	<-u.ready
-	sc := bufio.NewScanner(u.cfg.Commands)
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
-			continue
-		}
-		n := func(i int) int {
-			if i < len(f) {
-				v, _ := strconv.Atoi(f[i])
-				return v
-			}
-			return 0
-		}
-		u.logf("command: %s", strings.Join(f, " "))
-		var err error
-		switch f[0] {
-		case "wait":
-			time.Sleep(time.Duration(n(1)) * time.Millisecond)
-		case "tap":
-			if err = u.touch(aap.TouchDown, 0, [][2]int{{n(1), n(2)}}); err == nil {
-				time.Sleep(60 * time.Millisecond)
-				err = u.touch(aap.TouchUp, 0, [][2]int{{n(1), n(2)}})
-			}
-		case "drag":
-			x0, y0, x1, y1 := n(1), n(2), n(3), n(4)
-			err = u.touch(aap.TouchDown, 0, [][2]int{{x0, y0}})
-			for i := 1; i <= 10 && err == nil; i++ {
-				time.Sleep(16 * time.Millisecond)
-				err = u.touch(aap.TouchMove, 0, [][2]int{{x0 + (x1-x0)*i/10, y0 + (y1-y0)*i/10}})
-			}
-			if err == nil {
-				err = u.touch(aap.TouchUp, 0, [][2]int{{x1, y1}})
-			}
-		case "rotate":
-			err = u.rotate(n(1))
-		case "key":
-			if err = u.key(n(1), true); err == nil {
-				err = u.key(n(1), false)
-			}
-		case "night":
-			err = u.sendSensor(aap.SensorNightMode, f[1])
-		case "drive":
-			err = u.sendSensor(aap.SensorDrivingStatus, f[1])
-		case "speed":
-			err = u.sendSensor(aap.SensorSpeed, f[1])
-		case "voice":
-			err = u.key(aap.KeycodeSearch, true)
-			if err == nil {
-				err = u.key(aap.KeycodeSearch, false)
-			}
-		case "bye":
-			u.leaving.Store(true)
-			u.send(0, aap.MsgByeRequest, new(pb.Writer).Int(1, 1))
-			select {
-			case <-u.farewell:
-			case <-time.After(2 * time.Second):
-			}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
+	u.send(0, aap.MsgByeRequest, new(pb.Writer).Int(1, 1))
+	select {
+	case <-u.farewell:
+	case <-time.After(2 * time.Second):
+		u.link.Close()
 	}
-	select {}
 }

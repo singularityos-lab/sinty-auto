@@ -258,6 +258,7 @@ func (c *car) call(dial string, ring, talk time.Duration) error {
 		for {
 			s, err := accept()
 			if err != nil {
+				log.Printf("hands-free: voice link: %v", err)
 				return
 			}
 			log.Printf("hands-free: voice link opened by the phone")

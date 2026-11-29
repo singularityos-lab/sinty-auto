@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/singularityos-lab/sinty-auto/internal/aap"
 	"github.com/singularityos-lab/sinty-auto/internal/headunit"
 	"github.com/singularityos-lab/sinty-auto/internal/identity"
+	"github.com/singularityos-lab/sinty-auto/internal/trust"
 	"github.com/singularityos-lab/sinty-auto/internal/usbhost"
 	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
@@ -33,6 +35,9 @@ func main() {
 	flag.StringVar(&wc.iface, "ap-iface", "wlan1", "access point interface")
 	sessions := flag.Int("sessions", 1, "wireless sessions to serve before leaving")
 	trace := flag.Bool("trace", false, "log every protocol message")
+	mode := flag.String("trust", trust.Open, "who may connect: official for Sinty issued certificates only, open for paired phones")
+	roots := flag.String("roots", "", "PEM file of the Sinty root certificates")
+	accept := flag.String("pairing", "accept", "answer to a pairing request: accept or refuse")
 	flag.Parse()
 	var w, h int
 	if _, err := fmt.Sscanf(*size, "%dx%d", &w, &h); err != nil {
@@ -41,18 +46,6 @@ func main() {
 	cert, err := identity.Load(*state, "Sinty Test Head Unit")
 	if err != nil {
 		log.Fatal(err)
-	}
-	cfg := headunit.Config{Width: w, Height: h, Out: *out, Certificate: cert, Logf: log.Printf}
-	switch *script {
-	case "":
-	case "-":
-		cfg.Commands = os.Stdin
-	default:
-		f, err := os.Open(*script)
-		if err != nil {
-			log.Fatal(err)
-		}
-		cfg.Commands = f
 	}
 	var tr func(string, aap.Message)
 	if *trace {
@@ -64,10 +57,41 @@ func main() {
 			log.Printf("%s %v %s", dir, m, hex.EncodeToString(b))
 		}
 	}
-	var conn interface {
-		Read([]byte) (int, error)
-		Write([]byte) (int, error)
+	sink, err := newFiles(*out)
+	if err != nil {
+		log.Fatal(err)
 	}
+	policy, err := policyFor(*mode, *roots, *state, *accept, cert)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg := headunit.Config{
+		Width: w, Height: h, Certificate: cert, Sink: sink, Logf: log.Printf, Authorize: policy.Authorize,
+		Maker: headunit.Maker{Make: "Sinty", Model: "Test Head Unit", Year: "2026", Serial: "sinty-hu", Display: "Sinty Test Head Unit"},
+	}
+	commands := func() io.ReadCloser {
+		switch *script {
+		case "":
+			return nil
+		case "-":
+			return os.Stdin
+		}
+		f, err := os.Open(*script)
+		if err != nil {
+			log.Fatal(err)
+		}
+		return f
+	}
+	session := func(rw io.ReadWriter) error {
+		u := headunit.New(rw, cfg, tr)
+		sink.attach(u)
+		defer sink.close()
+		if c := commands(); c != nil {
+			go play(u, c)
+		}
+		return u.Run()
+	}
+	var conn io.ReadWriter
 	if *wl {
 		w, err := dialWireless(wc)
 		if err != nil {
@@ -78,14 +102,7 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
-			if *script != "" && *script != "-" {
-				f, err := os.Open(*script)
-				if err != nil {
-					log.Fatal(err)
-				}
-				cfg.Commands = f
-			}
-			err = headunit.Run(c, cfg, tr)
+			err = session(c)
 			c.Close()
 			log.Printf("session %d ended: %v", i+1, err)
 		}
@@ -103,6 +120,6 @@ func main() {
 		}
 		conn = c
 	}
-	err = headunit.Run(conn, cfg, tr)
+	err = session(conn)
 	log.Printf("session ended: %v", err)
 }

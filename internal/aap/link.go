@@ -68,6 +68,12 @@ func NewLink(rw io.ReadWriter) *Link {
 
 func (l *Link) Secure() bool { return l.tls != nil && l.pipe.done }
 
+func (l *Link) Close() {
+	if c, ok := l.rw.(io.Closer); ok {
+		c.Close()
+	}
+}
+
 func (l *Link) writeFrames(ch uint8, flags uint8, total int, chunks [][]byte) error {
 	var buf bytes.Buffer
 	for i, chunk := range chunks {

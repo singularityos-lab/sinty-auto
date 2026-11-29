@@ -9,21 +9,10 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/singularityos-lab/sinty-auto/internal/bt"
 	"github.com/singularityos-lab/sinty-auto/internal/pb"
 	"github.com/singularityos-lab/sinty-auto/internal/wireless"
 )
-
-type agent struct{}
-
-func (agent) Release() *dbus.Error                                       { return nil }
-func (agent) RequestPinCode(dbus.ObjectPath) (string, *dbus.Error)       { return "0000", nil }
-func (agent) DisplayPinCode(dbus.ObjectPath, string) *dbus.Error         { return nil }
-func (agent) RequestPasskey(dbus.ObjectPath) (uint32, *dbus.Error)       { return 0, nil }
-func (agent) DisplayPasskey(dbus.ObjectPath, uint32, uint16) *dbus.Error { return nil }
-func (agent) RequestConfirmation(dbus.ObjectPath, uint32) *dbus.Error    { return nil }
-func (agent) RequestAuthorization(dbus.ObjectPath) *dbus.Error           { return nil }
-func (agent) AuthorizeService(dbus.ObjectPath, string) *dbus.Error       { return nil }
-func (agent) Cancel() *dbus.Error                                        { return nil }
 
 type serverProfile struct{ links chan *os.File }
 
@@ -40,24 +29,6 @@ type wirelessConfig struct {
 	port                                        int
 }
 
-func adapterAddress(bus *dbus.Conn, name string) (string, error) {
-	v, err := bus.Object("org.bluez", dbus.ObjectPath("/org/bluez/"+name)).GetProperty("org.bluez.Adapter1.Address")
-	if err != nil {
-		return "", err
-	}
-	s, _ := v.Value().(string)
-	return s, nil
-}
-
-func ready(bus *dbus.Conn, name string) {
-	o := bus.Object("org.bluez", dbus.ObjectPath("/org/bluez/"+name))
-	for _, p := range []string{"Powered", "Pairable", "Discoverable"} {
-		if err := o.SetProperty("org.bluez.Adapter1."+p, dbus.MakeVariant(true)); err != nil {
-			log.Printf("%s %s: %v", name, p, err)
-		}
-	}
-}
-
 type wirelessUnit struct {
 	cfg   wirelessConfig
 	bus   *dbus.Conn
@@ -70,12 +41,10 @@ func dialWireless(c wirelessConfig) (*wirelessUnit, error) {
 	if err != nil {
 		return nil, err
 	}
-	bus.Export(agent{}, "/hu/agent", "org.bluez.Agent1")
-	am := bus.Object("org.bluez", "/org/bluez")
-	if err := am.Call("org.bluez.AgentManager1.RegisterAgent", 0, dbus.ObjectPath("/hu/agent"), "NoInputNoOutput").Err; err != nil {
-		return nil, fmt.Errorf("agent: %w", err)
+	if err := bt.AcceptEveryPairing(bus, "/hu/agent"); err != nil {
+		return nil, err
 	}
-	am.Call("org.bluez.AgentManager1.RequestDefaultAgent", 0, dbus.ObjectPath("/hu/agent"))
+	am := bus.Object("org.bluez", "/org/bluez")
 	sp := serverProfile{links: make(chan *os.File, 1)}
 	bus.Export(sp, "/hu/profile", "org.bluez.Profile1")
 	opts := map[string]dbus.Variant{
@@ -86,34 +55,23 @@ func dialWireless(c wirelessConfig) (*wirelessUnit, error) {
 	if err := am.Call("org.bluez.ProfileManager1.RegisterProfile", 0, dbus.ObjectPath("/hu/profile"), wireless.ServiceUUID, opts).Err; err != nil {
 		return nil, fmt.Errorf("profile: %w", err)
 	}
-	ready(bus, c.adapter)
-	ready(bus, c.phoneAdapter)
+	for _, name := range []string{c.adapter, c.phoneAdapter} {
+		if err := bt.MakeVisible(bus, name); err != nil {
+			log.Print(err)
+		}
+	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(c.ip, strconv.Itoa(c.port)))
 	if err != nil {
 		return nil, err
 	}
-	phone, err := adapterAddress(bus, c.phoneAdapter)
+	phone, err := bt.AdapterAddress(bus, c.phoneAdapter)
 	if err != nil {
 		return nil, err
 	}
-	ad := bus.Object("org.bluez", dbus.ObjectPath("/org/bluez/"+c.adapter))
-	ad.Call("org.bluez.Adapter1.SetDiscoveryFilter", 0, map[string]dbus.Variant{"Transport": dbus.MakeVariant("bredr")})
-	if err := ad.Call("org.bluez.Adapter1.StartDiscovery", 0).Err; err != nil {
-		return nil, fmt.Errorf("discovery: %w", err)
-	}
-	dev := dbus.ObjectPath(fmt.Sprintf("/org/bluez/%s/dev_%s", c.adapter, replaceColons(phone)))
-	for i := 0; i < 100; i++ {
-		if _, err := bus.Object("org.bluez", dev).GetProperty("org.bluez.Device1.Address"); err == nil {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	ad.Call("org.bluez.Adapter1.StopDiscovery", 0)
 	log.Printf("pairing with phone %s", phone)
-	if err := bus.Object("org.bluez", dev).Call("org.bluez.Device1.Pair", 0).Err; err != nil {
+	if _, err := bt.Pair(bus, c.adapter, phone); err != nil {
 		log.Printf("pair: %v", err)
 	}
-	bus.Object("org.bluez", dev).SetProperty("org.bluez.Device1.Trusted", dbus.MakeVariant(true))
 	return &wirelessUnit{cfg: c, bus: bus, links: sp.links, ln: ln}, nil
 }
 
@@ -193,14 +151,4 @@ func (w *wirelessUnit) attempt(wait time.Duration) (net.Conn, error) {
 		link.Close()
 		return nil, fmt.Errorf("phone closed the wireless channel before reaching us")
 	}
-}
-
-func replaceColons(s string) string {
-	b := []byte(s)
-	for i := range b {
-		if b[i] == ':' {
-			b[i] = '_'
-		}
-	}
-	return string(b)
 }

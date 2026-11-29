@@ -21,19 +21,3 @@ func TestFraming(t *testing.T) {
 		t.Fatal("oversized message accepted")
 	}
 }
-
-func TestAddress(t *testing.T) {
-	a, err := bdaddr("00:AA:01:02:03:04")
-	if err != nil || a != [6]byte{0x00, 0xaa, 0x01, 0x02, 0x03, 0x04} {
-		t.Fatalf("%x %v", a, err)
-	}
-	if r := reversed(a); r != [6]byte{0x04, 0x03, 0x02, 0x01, 0xaa, 0x00} {
-		t.Fatalf("reversed %x", r)
-	}
-	if _, err := bdaddr("nope"); err == nil {
-		t.Fatal("bad address accepted")
-	}
-	if len(serviceUUID()) != 16 {
-		t.Fatal("service uuid")
-	}
-}

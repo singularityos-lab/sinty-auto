@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Car Bluetooth Services
+Exec=/usr/libexec/sinty-auto-bt
+NoDisplay=true
+OnlyShowIn=Singularity;

@@ -2,7 +2,7 @@
 
 Android Auto for Sinty OS, on the phone side. A Sinty phone projects a car
 session to a head unit over USB or wirelessly: the car screen is a compositor
-output rendered by the Singularity shell, encoded as H.264 and streamed to the
+output rendered by the Sinty shell, encoded as H.264 and streamed to the
 car, while touches, keys, sensors and the car microphone come back.
 
 ## Components
